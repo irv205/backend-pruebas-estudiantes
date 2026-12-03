@@ -1792,6 +1792,37 @@
           ]
         },
         {
+          "name": "Demo pública: detalle de producto con ID inválido (422)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public/products/no-es-uuid",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "products",
+                "no-es-uuid"
+              ],
+              "query": []
+            },
+            "description": "Un ID que no es UUID debe responder 422 VALIDATION_ERROR (ParseUUIDPipe). Un UUID inexistente sigue respondiendo 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 422 VALIDATION_ERROR', () => { pm.response.to.have.status(422); const j = pm.response.json(); pm.expect(j.error.code).to.eql('VALIDATION_ERROR'); pm.expect(j).to.have.property('requestId'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Sandbox anónimo: listar productos (x-space-id)",
           "request": {
             "method": "GET",
