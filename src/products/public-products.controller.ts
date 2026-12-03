@@ -5,7 +5,9 @@ import {
   Get,
   Headers,
   HttpCode,
+  HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -52,7 +54,10 @@ export class PublicProductsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Detalle de un producto de la demo o del sandbox' })
-  async detail(@Headers('x-space-id') spaceId: string | undefined, @Param('id') id: string) {
+  async detail(
+    @Headers('x-space-id') spaceId: string | undefined,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
+  ) {
     const space = await this.resolve(spaceId);
     return { data: await this.products.findOne(space.id, id) };
   }
@@ -72,7 +77,7 @@ export class PublicProductsController {
   @ApiOperation({ summary: 'Editar producto del sandbox (409 si la versión no coincide)' })
   async update(
     @Headers('x-space-id') spaceId: string | undefined,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
     @Body() dto: UpdateProductDto,
   ) {
     const space = await this.resolve(spaceId);
@@ -84,7 +89,7 @@ export class PublicProductsController {
   @ApiOperation({ summary: 'Eliminar producto del sandbox' })
   async remove(
     @Headers('x-space-id') spaceId: string | undefined,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
   ): Promise<void> {
     const space = await this.resolve(spaceId);
     await this.products.remove(space, id);

@@ -5,7 +5,9 @@ import {
   Get,
   Headers,
   HttpCode,
+  HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -52,7 +54,7 @@ export class ProductsController {
   async detail(
     @CurrentUser() user: AuthUser,
     @Headers('x-space-id') spaceId: string | undefined,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
   ) {
     const { space } = await this.access.require(user, 'read', spaceId);
     return { data: await this.products.findOne(space.id, id) };
@@ -75,7 +77,7 @@ export class ProductsController {
   async update(
     @CurrentUser() user: AuthUser,
     @Headers('x-space-id') spaceId: string | undefined,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
     @Body() dto: UpdateProductDto,
   ) {
     const { space } = await this.access.require(user, 'write', spaceId);
@@ -88,7 +90,7 @@ export class ProductsController {
   async remove(
     @CurrentUser() user: AuthUser,
     @Headers('x-space-id') spaceId: string | undefined,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY })) id: string,
   ): Promise<void> {
     const { space } = await this.access.require(user, 'write', spaceId);
     await this.products.remove(space, id);

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -97,6 +98,17 @@ describe('Products & spaces (e2e)', () => {
     await request(app.getHttpServer())
       .get(`/api/v1/public/products/${productId}`)
       .set(publicOf(sandboxB))
+      .expect(404);
+  });
+
+  it('detalle público: ID no-UUID responde 422 y UUID inexistente responde 404', async () => {
+    const invalid = await request(app.getHttpServer())
+      .get('/api/v1/public/products/no-es-uuid')
+      .expect(422);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/public/products/${randomUUID()}`)
       .expect(404);
   });
 
