@@ -28,7 +28,12 @@
     "project:install": "bash scripts/install.sh",
     "project:start": "bash scripts/start.sh",
     "project:stop": "bash scripts/stop.sh",
-    "project:restart": "bash scripts/restart.sh"
+    "project:restart": "bash scripts/restart.sh",
+    "tunnel:start": "bash scripts/tunnel.sh start",
+    "tunnel:stop": "bash scripts/tunnel.sh stop",
+    "tunnel:status": "bash scripts/tunnel.sh status",
+    "tunnel:restart": "bash scripts/tunnel.sh restart",
+    "tunnel:logs": "bash scripts/tunnel.sh logs"
   },
   "prisma": {
     "seed": "ts-node --transpile-only prisma/seed.ts"

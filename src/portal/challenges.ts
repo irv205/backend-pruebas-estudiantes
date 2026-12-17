@@ -15,7 +15,8 @@ export interface PortalChallenge {
   examples: PortalChallengeExample;
 }
 
-const api = '$API'; // el portal sustituye este marcador por la URL base real
+const host = '$HOST'; // el portal sustituye este marcador por la URL raíz (sin /api/v1)
+const api = '$API';   // el portal sustituye este marcador por la URL base real (/api/v1)
 const token = '$TOKEN'; // NUNCA un token real: solo un marcador en la guía
 
 export const PORTAL_CHALLENGES: PortalChallenge[] = [
@@ -24,9 +25,9 @@ export const PORTAL_CHALLENGES: PortalChallenge[] = [
     title: 'Preparación del entorno',
     focus: 'Health, Swagger, Postman y portal',
     examples: {
-      curl: `curl http://localhost:3100/health/live`,
-      javascript: `await fetch('http://localhost:3100/health/live')`,
-      kotlin: `val health = client.get<String>("http://localhost:3100/health/live")`,
+      curl: `curl ${host}/health/live`,
+      javascript: `await fetch('${host}/health/live')`,
+      kotlin: `val health = client.get<String>("${host}/health/live")`,
     },
   },
   {

@@ -217,7 +217,8 @@
   }
 
   function renderChallenges(challenges, apiBaseUrl) {
-    const host = apiBaseUrl.replace(/\/$/, '');
+    const baseUrl = apiBaseUrl.replace(/\/$/, '');
+    const hostUrl = baseUrl.replace(/\/api\/v1$/, '');
     $('challengeList').innerHTML = (challenges || []).map((challenge) => {
       const examples = [
         ['curl', challenge.examples.curl],
@@ -226,7 +227,7 @@
       ].map(([label, code]) => `
         <div>
           <span class="code-label">${escapeHtml(label)}</span>
-          <pre><code>${escapeHtml(String(code).replaceAll('$API', host))}</code></pre>
+          <pre><code>${escapeHtml(String(code).replaceAll('$HOST', hostUrl).replaceAll('$API', baseUrl))}</code></pre>
         </div>`).join('');
       return `
         <details class="challenge">

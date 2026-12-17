@@ -157,31 +157,21 @@ else
   }
 fi
 
-# Ofrecer la URL pública reutilizando el script existente en modo --tunnel-only:
-# no compila, no levanta otro backend y no repite la pregunta.
-TUNNEL_SCRIPT="$PROJECT_ROOT/scripts/start-with-public-url.mjs"
-
 offer_public_url() {
-  local manual_cmd="cloudflared tunnel --url http://127.0.0.1:${APP_HOST_PORT}"
   local var value answer auto=0
-
-  if [[ ! -f "$TUNNEL_SCRIPT" ]]; then
-    warn "No se encontró scripts/start-with-public-url.mjs; se omite la URL pública."
-    return 0
-  fi
 
   # Omisión explícita (CI o preferencia del profesor). Se respeta también si
   # la variable viene en .env.
   for var in SKIP_PUBLIC_URL NO_PUBLIC_URL SKIP_TUNNEL_PROMPT SKIP_PUBLIC_URL_PROMPT; do
     value="$(read_tunnel_var "$var")"
     if is_true "$value"; then
-      log "Túnel omitido ($var=$value). Para abrirlo después: $manual_cmd"
+      log "Túnel omitido ($var=$value). Para abrirlo después: ./tunnel.sh start"
       return 0
     fi
   done
   value="$(read_tunnel_var PUBLIC_URL)"
   if [[ "$value" == "0" ]]; then
-    log "Túnel omitido (PUBLIC_URL=0). Para abrirlo después: $manual_cmd"
+    log "Túnel omitido (PUBLIC_URL=0). Para abrirlo después: ./tunnel.sh start"
     return 0
   fi
 
@@ -192,16 +182,7 @@ offer_public_url() {
   # Nunca bloquear CI ni ejecuciones sin terminal.
   if (( auto == 0 )) && [[ ! -t 0 || ! -t 1 ]]; then
     log "Entorno no interactivo (sin TTY): se omite el túnel."
-    log "Para abrirlo después: $manual_cmd"
-    return 0
-  fi
-
-  # No se instala cloudflared automáticamente.
-  if ! command -v cloudflared >/dev/null 2>&1; then
-    warn "cloudflared no está en el PATH; no se puede crear el túnel ahora."
-    warn "Instálalo en macOS con: brew install cloudflare/cloudflare/cloudflared"
-    warn "Otras opciones: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
-    warn "El backend sigue disponible en local. Cuando lo instales: $manual_cmd"
+    log "Para abrirlo después: ./tunnel.sh start"
     return 0
   fi
 
@@ -210,19 +191,14 @@ offer_public_url() {
     printf '\n[start] ¿Quieres generar la URL pública con Cloudflare Tunnel para compartirla con tus estudiantes? [y/N] '
     IFS= read -r answer || answer=""
     if ! is_true "$answer" && [[ "$answer" != [yY] && "$answer" != [yY][eE][sS] ]]; then
-      log "Túnel no solicitado. Para abrirlo después: $manual_cmd"
+      log "Túnel no solicitado. Para abrirlo después: ./tunnel.sh start"
       return 0
     fi
   else
     log "Túnel automático por variable de entorno."
   fi
 
-  log "Abriendo el túnel hacia http://127.0.0.1:${APP_HOST_PORT} (Ctrl+C para cerrarlo)..."
-  if PORT="$APP_HOST_PORT" TUNNEL_ONLY=1 node "$TUNNEL_SCRIPT" --tunnel-only; then
-    log "Túnel cerrado. El backend sigue activo en http://localhost:${APP_HOST_PORT}/api/v1"
-  else
-    warn "El túnel terminó con error; el backend sigue activo en http://localhost:${APP_HOST_PORT}/api/v1"
-  fi
+  bash "$SCRIPT_DIR/tunnel.sh" start
   return 0
 }
 
