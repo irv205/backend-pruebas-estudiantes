@@ -20,14 +20,16 @@
  *   --build              Fuerza compilación.
  *   --no-build           No compila.
  *   --tunnel-only        (o TUNNEL_ONLY=1) No compila NI arranca el backend: solo
- *                        comprueba /health/ready en PORT y abre el túnel. Lo usa
- *                        ./start.sh, que ya gestionó build/migrate/health/seed.
+ *                        comprueba /health/ready en APP_HOST_PORT (o PORT) y abre
+ *                        el túnel. Lo usa ./start.sh, que ya gestionó
+ *                        build/migrate/health/seed.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import https from 'node:https';
 import { execSync } from 'node:child_process';
 
 const ROOT = process.cwd();
@@ -40,7 +42,6 @@ function tunnelUrlFilePath() {
   const configured = process.env.PUBLIC_URL_FILE || 'run/tunnel-url.txt';
   return path.isAbsolute(configured) ? configured : path.join(ROOT, configured);
 }
-let tunnelUrlFileWritten = false;
 
 // ---------- utilidades ----------
 function loadEnvFile() {
@@ -73,7 +74,6 @@ function writeTunnelUrl(url) {
     // 0644: la URL es pública (ya se imprime) y debe poder leerla un
     // contenedor que no corre como root (etapa production del Dockerfile).
     fs.writeFileSync(file, `${url}\n`, { encoding: 'utf8', mode: 0o644 });
-    tunnelUrlFileWritten = true;
     log(`URL propagada a ${path.relative(ROOT, file) || file} (la app la usa sin reiniciar).`);
   } catch (e) {
     warn(`No se pudo escribir ${file}: ${e instanceof Error ? e.message : String(e)}`);
@@ -82,15 +82,41 @@ function writeTunnelUrl(url) {
 
 /** Borra la URL publicada para no dejar enlaces muertos tras cerrar el túnel. */
 function removeTunnelUrl() {
-  if (!tunnelUrlFileWritten) return;
-  tunnelUrlFileWritten = false;
   const file = tunnelUrlFilePath();
+  const existed = fs.existsSync(file);
   try {
     fs.rmSync(file, { force: true });
-    log('Archivo de URL pública eliminado (no quedan URLs muertas).');
+    if (existed) log('Archivo de URL pública eliminado (no quedan URLs muertas).');
   } catch (e) {
     warn(`No se pudo borrar ${file}: ${e instanceof Error ? e.message : String(e)}`);
   }
+}
+
+function getPublicHttpStatus(url, pathname = '/health/ready', timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    if (!/^https?:\/\//i.test(url)) { resolve(0); return; }
+    const mod = url.startsWith('https:') ? https : http;
+    const req = mod.get(`${url.replace(/\/+$/, '')}${pathname}`, (res) => {
+      res.resume();
+      resolve(res.statusCode || 0);
+    });
+    req.on('error', () => resolve(0));
+    req.setTimeout(timeoutMs, () => { req.destroy(); resolve(0); });
+  });
+}
+
+/** 200 en /health/ready público. */
+async function checkPublicHealth(url, timeoutMs = 5000) {
+  return (await getPublicHttpStatus(url, '/health/ready', timeoutMs)) === 200;
+}
+
+/**
+ * El edge respondió algo que no es "sin conexión" (000) ni "túnel inexistente"
+ * (530 de Cloudflare). Útil para distinguir propagación lenta de URL muerta.
+ */
+async function checkPublicReachable(url, timeoutMs = 5000) {
+  const code = await getPublicHttpStatus(url, '/', timeoutMs);
+  return code !== 0 && code !== 530;
 }
 
 function hasBin(name) {
@@ -172,7 +198,12 @@ const tunnelOnly = args.includes('--tunnel-only') || process.env.TUNNEL_ONLY ===
 const forceBuild = args.includes('--build') || process.env.FORCE_BUILD === '1';
 const noBuild = args.includes('--no-build') || process.env.SKIP_BUILD === '1';
 
-const PORT = Number(process.env.PORT || 3000);
+// En modo directo el backend escucha en PORT. En --tunnel-only (./start.sh,
+// Docker) el puerto publicado al host es APP_HOST_PORT; PORT suele ser 3000
+// interno del contenedor y NO es el que responde en localhost del host.
+const PORT = Number(
+  (tunnelOnly ? (process.env.APP_HOST_PORT || process.env.PORT) : process.env.PORT) || 3000,
+);
 const READY_TIMEOUT = Number(process.env.READY_TIMEOUT_MS || 60000);
 
 const forceTunnel = process.env.PUBLIC_URL_AUTO === '1'
@@ -275,10 +306,13 @@ if (wantTunnel) {
     warn('Otras opciones: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/');
     warn('El backend sigue disponible en la URL local; puedes lanzar el túnel manualmente cuando lo instales.');
   } else {
+    // No dejar una URL de una ejecución anterior mientras arranca el túnel nuevo.
+    removeTunnelUrl();
     log('Lanzando Cloudflare Tunnel (quick tunnel)...');
     tunnel = spawn('cloudflared', ['tunnel', '--url', `http://127.0.0.1:${PORT}`], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const currentTunnel = tunnel;
 
     let tunnelOutput = '';
     const handleChunk = (chunk) => {
@@ -288,6 +322,7 @@ if (wantTunnel) {
       const m = tunnelOutput.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       if (m && !tunnelUrl) {
         tunnelUrl = m[0];
+        const candidate = tunnelUrl;
         process.stdout.write('\n');
         process.stdout.write('============================================================\n');
         process.stdout.write('  URL PÚBLICA (comparte con tus estudiantes):\n');
@@ -297,8 +332,38 @@ if (wantTunnel) {
         process.stdout.write(`  API:      ${tunnelUrl}/api/v1\n`);
         process.stdout.write(`  Health:   ${tunnelUrl}/health/ready\n`);
         process.stdout.write('  Nota: URL temporal, cambia en cada ejecución; sin autenticación; no usar en producción.\n\n');
-        writeTunnelUrl(tunnelUrl);
         process.stdout.write('  Postman: pega esta URL en `tunnelUrl` y ejecuta Portal › Manifiesto.\n\n');
+
+        // Publica la URL sin matar cloudflared por un falso negativo.
+        // El DNS/edge de un quick tunnel puede tardar en propagarse; si el
+        // proceso sigue vivo, preferimos dejar la URL publicada (con aviso)
+        // antes que destruir un túnel válido y dejar el sistema sin URL.
+        (async () => {
+          const maxAttempts = Math.max(1, Number(process.env.TUNNEL_URL_WAIT_SECS || 45));
+          let reachable = false;
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            if (tunnel !== currentTunnel) return; // el túnel ya cerró
+            const healthCode = await getPublicHttpStatus(candidate, '/health/ready');
+            if (healthCode === 200) {
+              if (tunnel === currentTunnel) {
+                writeTunnelUrl(candidate);
+                log('URL pública validada (/health/ready respondió 200).');
+              }
+              return;
+            }
+            if (healthCode !== 0 && healthCode !== 530) reachable = true;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          if (tunnel !== currentTunnel) return;
+          writeTunnelUrl(candidate);
+          if (reachable) {
+            warn(`La URL ${candidate} ya resolvió/respondió en el edge, pero /health/ready público no devolvió 200 en ${maxAttempts}s.`);
+          } else {
+            warn(`La URL ${candidate} aún no respondió públicamente tras ${maxAttempts}s (posible propagación DNS/edge lenta).`);
+          }
+          warn('NO se detiene cloudflared: se publicó la URL para no dejar el sistema sin túnel.');
+          warn(`Comprueba con: curl -i ${candidate}/health/ready`);
+        })();
       }
     };
     tunnel.stdout.on('data', handleChunk);
