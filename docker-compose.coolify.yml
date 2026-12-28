@@ -80,6 +80,8 @@ services:
       # Sin .:/app ni ./run: el código está en la imagen.
       # Coolify redespliega (rebuild) en cada push a main.
       - files_data:/app/storage/uploads
+      # URL del túnel: escrita por el contenedor tunnel, leída por la app en runtime.
+      - tunnel_url_data:/app/run:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -109,6 +111,7 @@ services:
       WORKER_MODE: "true"
     volumes:
       - files_data:/app/storage/uploads
+      - tunnel_url_data:/app/run:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,7 +127,12 @@ services:
   tunnel:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
-    command: tunnel --no-autoupdate --url http://app:3000
+    entrypoint: ["sh", "/entrypoint.sh"]
+    environment:
+      TUNNEL_TARGET: "http://app:3000"
+    volumes:
+      - ./scripts/cloudflared-entrypoint.sh:/entrypoint.sh:ro
+      - tunnel_url_data:/run
     depends_on:
       app:
         condition: service_healthy
@@ -137,6 +145,7 @@ volumes:
   mailpit_data:
   minio_data:
   files_data:
+  tunnel_url_data:
 
 networks:
   backend:
