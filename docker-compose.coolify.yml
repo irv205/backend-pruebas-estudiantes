@@ -1,0 +1,133 @@
+# Docker Compose para despliegue en Coolify.
+# Extiende docker-compose.yml quitando los bind mounts de desarrollo:
+#   - migrate: sin ./prisma (ya está en la imagen via COPY . .)
+#   - app/worker: sin .:/app ni ./run (Coolify redespliega en cada push en lugar de hot-reload)
+#
+# Coolify apunta a este archivo vía: docker_compose_location = /docker-compose.coolify.yml
+
+name: backend-pruebas
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - backend
+
+  redis:
+    image: redis:7.4.1-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - backend
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: 500
+    ports:
+      - "127.0.0.1:8025:8025"
+    volumes:
+      - mailpit_data:/data
+    networks:
+      - backend
+
+  migrate:
+    build:
+      context: .
+      target: development
+    command: ["npm", "run", "prisma:migrate"]
+    env_file: .env
+    # Sin bind mount: prisma/schema.prisma ya está en la imagen (COPY . .)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - backend
+
+  app:
+    build:
+      context: .
+      target: development
+    command: ["npm", "run", "start:dev"]
+    env_file: .env
+    ports:
+      - "${APP_HOST_PORT:-3000}:3000"
+    volumes:
+      # Sin .:/app ni ./run: el código está en la imagen.
+      # Coolify redespliega (rebuild) en cada push a main.
+      - files_data:/app/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "node -e \"require('http').get('http://127.0.0.1:3000/health/ready',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - backend
+
+  worker:
+    build:
+      context: .
+      target: development
+    command: ["npm", "run", "worker:dev"]
+    env_file: .env
+    environment:
+      WORKER_MODE: "true"
+    volumes:
+      - files_data:/app/storage/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+    networks:
+      - backend
+
+volumes:
+  postgres_data:
+  redis_data:
+  mailpit_data:
+  minio_data:
+  files_data:
+
+networks:
+  backend:
+    driver: bridge

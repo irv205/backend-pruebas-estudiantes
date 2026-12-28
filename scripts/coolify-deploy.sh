@@ -102,7 +102,7 @@ fi
 # ── 4. Actualizar configuración de la app ────────────────────────────────
 step "Configurando docker-compose location y healthcheck"
 api_patch "/applications/$APP_UUID" '{
-  "docker_compose_location": "/docker-compose.yml",
+  "docker_compose_location": "/docker-compose.coolify.yml",
   "health_check_path": "/health/ready",
   "health_check_port": "3000",
   "health_check_interval": 10,
