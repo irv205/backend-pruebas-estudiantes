@@ -51,14 +51,7 @@ step "Verificando conexión con Coolify"
 VERSION=$(api_get "/version" || err "No se pudo conectar a Coolify en $HOST")
 log "Coolify $VERSION — OK"
 
-# ── 2. Generar secretos seguros ───────────────────────────────────────────
-step "Generando secretos"
-JWT_ACCESS_SECRET=$(openssl rand -hex 32)
-JWT_REFRESH_SECRET=$(openssl rand -hex 32)
-POSTGRES_PASSWORD=$(openssl rand -hex 16)
-log "Secretos generados"
-
-# ── 3. Buscar o crear la aplicación ──────────────────────────────────────
+# ── 2. Buscar o crear la aplicación ──────────────────────────────────────
 step "Buscando aplicación existente"
 APPS=$(api_get "/applications")
 APP_UUID=$(echo "$APPS" | python3 -c "
@@ -69,6 +62,8 @@ for a in apps:
         print(a['uuid'])
         break
 " 2>/dev/null || true)
+
+IS_NEW_APP=false
 
 if [[ -n "$APP_UUID" ]]; then
   if [[ "$FORCE" == true ]]; then
@@ -96,7 +91,45 @@ if [[ -z "$APP_UUID" ]]; then
     \"instant_deploy\": false
   }")
   APP_UUID=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin)['uuid'])")
+  IS_NEW_APP=true
   log "Aplicación creada: $APP_UUID"
+fi
+
+# ── 3. Generar o reutilizar secretos ─────────────────────────────────────
+# En apps existentes se leen los secretos actuales para no romper el volumen
+# de postgres (que fue inicializado con la contraseña original).
+step "Configurando secretos"
+if [[ "$IS_NEW_APP" == true ]]; then
+  JWT_ACCESS_SECRET=$(openssl rand -hex 32)
+  JWT_REFRESH_SECRET=$(openssl rand -hex 32)
+  POSTGRES_PASSWORD=$(openssl rand -hex 16)
+  log "Secretos nuevos generados"
+else
+  EXISTING_ENVS=$(api_get "/applications/$APP_UUID/envs")
+  JWT_ACCESS_SECRET=$(echo "$EXISTING_ENVS" | python3 -c "
+import json,sys
+envs=json.load(sys.stdin)
+for e in envs:
+    if e.get('key') == 'JWT_ACCESS_SECRET': print(e.get('value','')); break
+" 2>/dev/null || true)
+  JWT_REFRESH_SECRET=$(echo "$EXISTING_ENVS" | python3 -c "
+import json,sys
+envs=json.load(sys.stdin)
+for e in envs:
+    if e.get('key') == 'JWT_REFRESH_SECRET': print(e.get('value','')); break
+" 2>/dev/null || true)
+  POSTGRES_PASSWORD=$(echo "$EXISTING_ENVS" | python3 -c "
+import json,sys
+envs=json.load(sys.stdin)
+for e in envs:
+    if e.get('key') == 'POSTGRES_PASSWORD': print(e.get('value','')); break
+" 2>/dev/null || true)
+
+  # Fallback: generar si no existen (app recién creada sin envs)
+  [[ -n "$JWT_ACCESS_SECRET" ]]  || JWT_ACCESS_SECRET=$(openssl rand -hex 32)
+  [[ -n "$JWT_REFRESH_SECRET" ]] || JWT_REFRESH_SECRET=$(openssl rand -hex 32)
+  [[ -n "$POSTGRES_PASSWORD" ]]  || POSTGRES_PASSWORD=$(openssl rand -hex 16)
+  log "Secretos existentes reutilizados"
 fi
 
 # ── 4. Actualizar configuración de la app ────────────────────────────────
