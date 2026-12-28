@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Deploy backend-pruebas a Coolify vía API.
-# Uso: ./scripts/coolify-deploy.sh [--token <token>] [--host <url>] [--force]
+# Deploy backend-pruebas: local (docker compose) o servidor (Coolify API).
+# Uso: ./scripts/coolify-deploy.sh --env <local|server> [opciones]
 #
-# Opciones:
+# Opciones comunes:
+#   --env     local | server (default: server)
+#   --force   local: borra volúmenes y recrea. server: elimina y recrea la app.
+# Solo para --env server:
 #   --token   API token de Coolify (o env COOLIFY_TOKEN)
 #   --host    URL base de Coolify (default: http://192.168.68.201:8000)
-#   --force   Elimina y recrea la aplicación si ya existe (requiere permiso delete)
+#
+# Ejemplos:
+#   ./scripts/coolify-deploy.sh --env local
+#   ./scripts/coolify-deploy.sh --env server --token <token>
+#   COOLIFY_TOKEN=<token> ./scripts/coolify-deploy.sh --env server --force
 set -euo pipefail
 
 # ── Colores ────────────────────────────────────────────────────────────────
@@ -16,20 +23,49 @@ err()  { printf "${RED}[error]${NC} %s\n" "$*" >&2; exit 1; }
 step() { printf "\n${CYAN}▶ %s${NC}\n" "$*"; }
 
 # ── Argumentos ────────────────────────────────────────────────────────────
+ENV="server"
 TOKEN="${COOLIFY_TOKEN:-}"
 HOST="http://192.168.68.201:8000"
 FORCE=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --env)   ENV="$2";   shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
-    --host)  HOST="$2"; shift 2 ;;
+    --host)  HOST="$2";  shift 2 ;;
     --force) FORCE=true; shift ;;
     *) err "Argumento desconocido: $1" ;;
   esac
 done
 
-[[ -n "$TOKEN" ]] || err "Se requiere --token o la variable COOLIFY_TOKEN"
+[[ "$ENV" == "local" || "$ENV" == "server" ]] || err "--env debe ser 'local' o 'server'"
+
+# ── Modo local ────────────────────────────────────────────────────────────
+if [[ "$ENV" == "local" ]]; then
+  step "Deploy local (docker compose)"
+
+  if [[ "$FORCE" == true ]]; then
+    warn "--force: deteniendo y eliminando volúmenes existentes..."
+    docker compose -f docker-compose.yml down -v 2>/dev/null || true
+    log "Contenedores y volúmenes eliminados"
+  fi
+
+  docker compose -f docker-compose.yml up --build -d
+  log "Servicios levantados. Esperando healthcheck de la app..."
+  until docker compose -f docker-compose.yml ps app | grep -q "healthy"; do sleep 5; done
+
+  printf "\n${GREEN}════════════════════════════════════════════════════${NC}\n"
+  printf "${GREEN}  Deploy local listo${NC}\n"
+  printf "${GREEN}════════════════════════════════════════════════════${NC}\n"
+  printf "  API:     http://localhost:${APP_HOST_PORT:-3000}/api/v1\n"
+  printf "  Swagger: http://localhost:${APP_HOST_PORT:-3000}/docs\n"
+  printf "  Health:  http://localhost:${APP_HOST_PORT:-3000}/health/ready\n"
+  printf "${GREEN}════════════════════════════════════════════════════${NC}\n\n"
+  exit 0
+fi
+
+# ── Modo server (Coolify) ─────────────────────────────────────────────────
+[[ -n "$TOKEN" ]] || err "Se requiere --token o COOLIFY_TOKEN para --env server"
 BASE="$HOST/api/v1"
 
 # ── IDs fijos (servidor localhost y proyecto backend-pruebas) ─────────────
